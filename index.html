@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Tile OCR Preprocessing</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@4.1.1/dist/tesseract.min.js"></script>
+</head>
+<body>
+<h1>Tile OCR Preprocessing Demo</h1>
+<input type="file" id="fileInput" accept="image/*">
+<canvas id="canvas"></canvas>
+<pre id="output"></pre>
+<script>
+function rgb2hsv(r,g,b){
+  r/=255; g/=255; b/=255;
+  const max=Math.max(r,g,b), min=Math.min(r,g,b), d=max-min;
+  let h=0, s=max===0?0:d/max, v=max;
+  if(d!==0){
+    switch(max){
+      case r: h=((g-b)/d)%6; break;
+      case g: h=(b-r)/d+2; break;
+      case b: h=(r-g)/d+4; break;
+    }
+    h*=60; if(h<0) h+=360;
+  }
+  return {h, s:s*100, v:v*100};
+}
+
+function preprocessTiles(imgEl){
+  const src = document.createElement('canvas');
+  const w = imgEl.width, h = imgEl.height;
+  src.width=w; src.height=h;
+  const sctx = src.getContext('2d');
+  sctx.drawImage(imgEl, 0, 0, w, h);
+  const imageData = sctx.getImageData(0,0,w,h);
+  const data = imageData.data;
+
+  const H_MIN=40, H_MAX=70, S_MIN=35, V_MIN=60;
+  for(let i=0;i<data.length;i+=4){
+    const {h:sH, s:sS, v:sV} = rgb2hsv(data[i], data[i+1], data[i+2]);
+    const isYellow = (sH>=H_MIN && sH<=H_MAX && sS>=S_MIN && sV>=V_MIN);
+    if(!isYellow){
+      data[i] = 255; data[i+1] = 255; data[i+2] = 255;
+    }
+  }
+  sctx.putImageData(imageData,0,0);
+
+  const masked = sctx.getImageData(0,0,w,h);
+  const md = masked.data;
+  for(let i=0;i<md.length;i+=4){
+    const lum = 0.2126*md[i] + 0.7152*md[i+1] + 0.0722*md[i+2];
+    const isDark = lum < 80;
+    md[i] = isDark ? 0 : 255;
+    md[i+1] = isDark ? 0 : 255;
+    md[i+2] = isDark ? 0 : 255;
+  }
+  sctx.putImageData(masked,0,0);
+  return src;
+}
+
+async function runOCR(canvas){
+  const worker = await Tesseract.createWorker('eng', 1);
+  await worker.setParameters({
+    tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+    preserve_interword_spaces: '1',
+    tessedit_pageseg_mode: 7,
+    user_defined_dpi: '300'
+  });
+  const { data: { text } } = await worker.recognize(canvas);
+  await worker.terminate();
+  return text.trim();
+}
+
+document.getElementById('fileInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if(!file) return;
+  const img = new Image();
+  img.onload = async () => {
+    const processed = preprocessTiles(img);
+    document.getElementById('canvas').width = processed.width;
+    document.getElementById('canvas').height = processed.height;
+    document.getElementById('canvas').getContext('2d').drawImage(processed,0,0);
+    const text = await runOCR(processed);
+    document.getElementById('output').textContent = "OCR Result: " + text;
+  };
+  img.src = URL.createObjectURL(file);
+});
+</script>
+</body>
+</html>
